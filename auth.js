@@ -86,10 +86,11 @@
     return u;
   }
   async function factors() {
-    const s = await getSession();
-    if (!s) throw new Error("Sign in first.");
-    const result = await request("/auth/v1/factors", {}, s.access_token);
-    return result?.factors || [];
+    // Supabase GoTrue exposes the signed-in user's MFA factors in GET /user.
+    // There is no GET /factors route; that route accepts POST for enrollment.
+    const currentUser = await user();
+    if (!currentUser) throw new Error("Your session has expired. Sign in again.");
+    return Array.isArray(currentUser.factors) ? currentUser.factors : [];
   }
   async function startMfa(factorId) {
     const s = await getSession();
