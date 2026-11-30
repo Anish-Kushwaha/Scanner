@@ -21,7 +21,10 @@ Deno.serve(async (req: Request) => {
   const auth=createClient(url,p.default||Deno.env.get("SUPABASE_ANON_KEY")||"",{auth:{persistSession:false,autoRefreshToken:false}});
   const {data:userData,error:userError}=await auth.auth.getUser(match[1]);
   if(userError||!userData.user)throw fail("Invalid session.",401,"invalid_session");
-  const claims=JSON.parse(atob(match[1].split(".")[1].replace(/-/g,"+").replace(/_/g,"/")));
+  const jwtPart=match[1].split(".")[1];
+  if(!jwtPart)throw fail("Invalid access token.",401,"invalid_session");
+  const normalized=jwtPart.replace(/-/g,"+").replace(/_/g,"/");
+  const claims=JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length/4)*4,"=")));
   if(claims.aal!=="aal2")throw fail("MFA is required to request an assessment engagement.",403,"mfa_required");
   const admin=createClient(url,s.default||Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"",{auth:{persistSession:false,autoRefreshToken:false}});
   const user=userData.user,body=await req.json();
