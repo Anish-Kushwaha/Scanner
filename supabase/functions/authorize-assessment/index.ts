@@ -1,18 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-
-const cors = {
-  "Access-Control-Allow-Origin": "https://scanner-rose-rho.vercel.app",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Vary": "Origin"
-};
-
-function reply(status: number, body: Record<string, unknown>) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" }
-  });
-}
+import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
 
 function jwtClaims(token: string) {
   const part = token.split(".")[1];
@@ -26,7 +13,17 @@ function fail(message: string, status = 403, code = "enterprise_authorization_de
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  const origin = req.headers.get("Origin") || "";
+  const methods = "POST, OPTIONS";
+  const reply = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), {
+    status, headers: { ...corsHeaders(origin, methods), "Content-Type": "application/json", "Cache-Control": "no-store" }
+  });
+  if (!isAllowedOrigin(origin)) {
+    return new Response(JSON.stringify({ error: "Origin is not allowed.", code: "origin_not_allowed" }), {
+      status: 403, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
+    });
+  }
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin, methods) });
   if (req.method !== "POST") return reply(405, { error: "Method not allowed." });
 
   try {
