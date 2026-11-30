@@ -1,10 +1,17 @@
 # Scanner Platform Engine (v5)
 
-This is the dedicated Python worker for private, authorized assessments. The Vercel-hosted UI remains a control/reporting frontend; **do not run Nmap, ZAP, Trivy, or long-running scans inside a Vercel Function**. Deploy this worker on a private Linux VM/container and connect it to an authenticated job queue/API before exposing scan controls to the UI.
+The Python engine has two execution modes:
 
-## Scope gate — required
+1. **Hosted enterprise worker:** `worker_server.py` runs inside a private Vercel Sandbox and receives short-lived HMAC-signed scope grants from the Supabase control plane through the authenticated `/api/worker` gateway. A separate public worker URL or VPS is not required.
+2. **Local CLI:** `scanner_engine.py` can be run manually for a local assessment. The CLI requires an explicit `SCANNER_ALLOWED_TARGETS` allowlist and the `--authorized` attestation.
 
-Configure exact hostnames/IPs and/or CIDR blocks in the worker environment:
+Do not run Nmap, ZAP, Trivy or long-running scans inside a Vercel Function. The hosted scanner runs them in the isolated Sandbox. Do not expose `worker_server.py` directly to the public internet; only the authenticated gateway should reach it.
+
+See [Worker Deployment and Operations](WORKER_DEPLOYMENT.md) for the hosted worker architecture and server-side authorization model.
+
+## Local CLI scope gate — required
+
+The following allowlist applies to direct CLI use. The hosted worker instead validates a short-lived signed engagement grant and the target's public-address scope.
 
 ```bash
 export SCANNER_ALLOWED_TARGETS="app.example.com,203.0.113.10,192.0.2.0/24"
@@ -71,21 +78,22 @@ Outputs: JSON report and a companion CSV findings register. The report includes 
 
 ## Not yet implemented / requires additional integrations
 
-The worker intentionally does not claim feature parity with Nmap, ZAP, Nessus, or commercial ASM platforms. The following require separately designed connectors, data feeds, authentication, and/or infrastructure:
+The hosted platform already provides Supabase identity, TOTP MFA, organization memberships, verified assets, engagement approvals, audit events and server-side scan authorization. The remaining product integrations are:
 
-- Durable team identity, SSO/OAuth, RBAC, approvals, audit log storage and encrypted secrets.
-- Job queue, distributed worker fleet, pause/resume/cancel, quotas, notifications and scheduled scans.
-- Full IPv6/CIDR asset management, passive subdomain intelligence and certificate-transparency ingestion.
-- Comprehensive UDP fingerprinting, traceroute/topology visualization and specialized protocol enumeration (SMB, SNMP, SMTP, RDP, database-specific checks).
-- CVE enrichment against a maintained vulnerability database; Nmap service version alone is not a CVE confirmation.
+- Durable cross-device report history and database status synchronization.
+- Distributed worker fleet, durable queue, pause/resume/cancel, quotas, notifications and scheduled scans.
+- Passive subdomain intelligence and certificate-transparency ingestion.
+- Comprehensive UDP fingerprinting, traceroute/topology visualization and specialist protocol enumeration (SMB, SNMP, SMTP, RDP and database-specific checks).
+- CVE enrichment against a maintained vulnerability database; an Nmap service version alone is not a CVE confirmation.
 - Authenticated web testing, IDOR/BOLA tests with multiple authorized test accounts, API schema fuzzing and WebSocket testing.
 - Cloud-provider APIs, live Kubernetes cluster assessment, container registry/image workflows and CI/CD integrations.
 - SARIF/XML/PDF exports, historical diffing, finding lifecycle workflow and dashboard analytics.
+- Team SSO and more granular delegated enterprise roles.
 
-These are not represented as completed capabilities in the report. No scan result should be labelled "all vulnerabilities tested".
+These are not represented as completed capabilities in reports. No scan result should be labelled "all vulnerabilities tested".
 
 ## Safety boundaries
 
 The worker does not run exploit payloads, credential brute force, persistence, evasion, destructive tests, denial-of-service checks, or arbitrary Nmap NSE scripts. ZAP is invoked in baseline/passive mode only. Nmap version detection and OS fingerprinting can generate network traffic; use conservative rates and the owner's maintenance window. Local secret findings redact matched values.
 
-The current script is a single-worker CLI, not a multi-user web service. Do not expose it directly to the internet. A production team deployment needs authenticated API/job orchestration, a private network, per-user authorization, durable logs, secret management, and an emergency stop.
+The local CLI is not a multi-user web service. The hosted worker server is reachable only through the authenticated gateway and validates signed engagement grants before running jobs. The Sandbox currently has broad network egress; target scope is enforced at the application layer rather than by a network-layer egress allowlist. Durable report storage and a distributed queue remain unfinished.
