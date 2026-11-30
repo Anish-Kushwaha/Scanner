@@ -15,6 +15,7 @@ PAGES = (
     ROOT / "admin.html",
     ROOT / "workspace.html",
     ROOT / "vulnerabilities.html",
+    ROOT / "nmap.html",
 )
 STATIC_JS = (ROOT / "auth.js", ROOT / "supabase-config.js")
 ROUTES = {"/", "/health", "/api/worker"}
@@ -115,6 +116,19 @@ def main():
                 failures.append(error)
             else:
                 checked += 1
+
+    nmap_source = (ROOT / "nmap.html").read_text(encoding="utf-8")
+    if "ScannerAuth.getSession()" not in nmap_source or 'claims.aal!=="aal2"' not in nmap_source:
+        failures.append("nmap.html: network workspace must require an authenticated AAL2 session")
+    if 'fetch("/api/worker"' in nmap_source or "fetch('/api/worker'" in nmap_source:
+        failures.append("nmap.html: direct unauthenticated worker calls are not allowed")
+
+    dashboard_source = (ROOT / "vulnerabilities.html").read_text(encoding="utf-8")
+    for key in ("organization_id", "project_id", "engagement_id", "target_id"):
+        if key not in dashboard_source:
+            failures.append(f"vulnerabilities.html: missing enterprise authorization context field {key}")
+    if "SCANNER_WORKER_URL" in dashboard_source or "SCANNER_WORKER_TOKEN" in dashboard_source:
+        failures.append("vulnerabilities.html: obsolete worker configuration must not be exposed in browser copy")
 
     public_assets = [*PAGES, *STATIC_JS]
     forbidden = (
