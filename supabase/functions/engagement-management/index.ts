@@ -27,7 +27,7 @@ Deno.serve(async (req: Request) => {
   const claims=JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length/4)*4,"=")));
   if(claims.aal!=="aal2")throw fail("MFA is required to request an assessment engagement.",403,"mfa_required");
   const admin=createClient(url,s.default||Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"",{auth:{persistSession:false,autoRefreshToken:false}});
-  const user=userData.user,body=await req.json();
+  const user=userData.user,body=await req.json().catch(()=>({})) as Record<string,unknown>;
   const orgId=String(body.organization_id||""),projectId=String(body.project_id||"");
   const {data:userProfile}=await admin.from("user_profiles").select("account_status").eq("user_id",user.id).maybeSingle();
   if(userProfile?.account_status!=="approved")throw fail("Your account is not approved.",403,"account_not_approved");
@@ -39,8 +39,8 @@ Deno.serve(async (req: Request) => {
   if(!["owner","security_engineer"].includes(membership.role))throw fail("Your role cannot request security engagements.");
   const title=String(body.title||"").trim().slice(0,120);
   const purpose=String(body.purpose||"").trim().slice(0,1000);
-  const assetIds=Array.isArray(body.asset_ids)?[...new Set(body.asset_ids.map(String))]:[];
-  const modules=Array.isArray(body.modules)?[...new Set(body.modules.map(String))]:[];
+  const assetIds:string[]=Array.isArray(body.asset_ids)?[...new Set(body.asset_ids.map((value:unknown)=>String(value)))]:[];
+  const modules:string[]=Array.isArray(body.modules)?[...new Set(body.modules.map((value:unknown)=>String(value)))]:[];
   const validModules=new Set(["web","network","tls","zap"]);
   if(!title||!assetIds.length||!modules.length||modules.some(m=>!validModules.has(m)))throw fail("Provide a title, verified targets and supported assessment modules.",400,"invalid_engagement");
   const scanProfile=String(body.profile||"passive");
