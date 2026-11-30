@@ -49,6 +49,17 @@ jobs:
         run: |
           node --check api/worker.js
           node --check api/lib/enterprise-auth.js
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check Supabase Edge Functions
+        run: |
+          deno check --no-lock supabase/functions/_shared/cors.ts
+          deno check --no-lock supabase/functions/enterprise-admin/index.ts
+          deno check --no-lock supabase/functions/authorize-assessment/index.ts
+          deno check --no-lock supabase/functions/workspace-data/index.ts
+          deno check --no-lock supabase/functions/engagement-management/index.ts
+          deno check --no-lock supabase/functions/asset-verification/index.ts
       - name: Backend regression tests
         run: python -m unittest discover -s tests -v
       - name: Browser authentication regression tests
