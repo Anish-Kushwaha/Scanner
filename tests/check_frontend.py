@@ -141,6 +141,32 @@ def main():
     if "self_account_change_blocked" not in admin_api:
         failures.append("enterprise-admin: self-suspension must be rejected server-side")
 
+    cors_helper = (ROOT / "supabase/functions/_shared/cors.ts").read_text(encoding="utf-8")
+    if "scanner-rose-rho.vercel.app" not in cors_helper or "VERCEL_PREVIEW_HOST" not in cors_helper:
+        failures.append("Edge Function CORS: production and project preview origins must be explicitly supported")
+
+    edge_functions = (
+        "enterprise-admin",
+        "authorize-assessment",
+        "workspace-data",
+        "engagement-management",
+        "asset-verification",
+    )
+    for name in edge_functions:
+        source = (ROOT / "supabase/functions" / name / "index.ts").read_text(encoding="utf-8")
+        if '../_shared/cors.ts' not in source:
+            failures.append(f"{name}: shared origin validation is missing")
+        if '"Access-Control-Allow-Origin": "https://scanner-rose-rho.vercel.app"' in source:
+            failures.append(f"{name}: hardcoded production-only CORS prevents preview testing")
+
+    assessment_api = (ROOT / "supabase/functions/authorize-assessment/index.ts").read_text(encoding="utf-8")
+    if 'claims.aal !== "aal2"' not in assessment_api[assessment_api.find('action === "authorize_job_status"'):]:
+        failures.append("authorize-assessment: report retrieval must require MFA server-side")
+
+    asset_api = (ROOT / "supabase/functions/asset-verification/index.ts").read_text(encoding="utf-8")
+    if 'claims.aal!=="aal2"' not in asset_api:
+        failures.append("asset-verification: domain ownership actions must require MFA server-side")
+
     public_assets = [*PAGES, *STATIC_JS]
     forbidden = (
         "SUPABASE_SERVICE_ROLE_KEY",
