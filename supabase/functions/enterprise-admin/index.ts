@@ -63,6 +63,7 @@ Deno.serve(async(req:Request)=>{
   if(action==="approve_user"||action==="suspend_user"||action==="reject_user"){
    const id=String(body.user_id||"");
    if(!/^[0-9a-f-]{36}$/i.test(id))throw fail("Invalid user identifier.",400,"invalid_user_id");
+   if(id===user.id&&action!=="approve_user")throw fail("You cannot suspend or reject your own Supreme Administrator account.",403,"self_account_change_blocked");
    const status=action==="approve_user"?"approved":action==="suspend_user"?"suspended":"rejected";
    const {error}=await admin.from("user_profiles").update({
     account_status:status,approved_at:status==="approved"?new Date().toISOString():null,
