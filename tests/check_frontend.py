@@ -1,59 +1,146 @@
 #!/usr/bin/env python3
-"""Check the rebuilt Scanner pages for broken local links and JS syntax."""
+"""Check every enterprise Scanner page, local asset and browser script."""
 from html.parser import HTMLParser
 from pathlib import Path
-import shutil, subprocess, sys, tempfile
+import shutil
+import subprocess
+import sys
+import tempfile
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = (ROOT / "index.html", ROOT / "vulnerabilities.html")
-ROUTES = {"/", "/health", "/api/scan"}
+PAGES = (
+    ROOT / "index.html",
+    ROOT / "login.html",
+    ROOT / "admin.html",
+    ROOT / "workspace.html",
+    ROOT / "vulnerabilities.html",
+)
+STATIC_JS = (ROOT / "auth.js", ROOT / "supabase-config.js")
+ROUTES = {"/", "/health", "/api/worker"}
+
 
 class PageParser(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.in_script=False; self.attrs={}; self.buffer=[]; self.scripts=[]; self.references=[]
+        self.in_script = False
+        self.attrs = {}
+        self.buffer = []
+        self.scripts = []
+        self.references = []
+
     def handle_starttag(self, tag, attrs):
-        attrs=dict(attrs)
-        for key in ("href","src"):
-            if attrs.get(key): self.references.append(attrs[key])
-        if tag.lower()=="script":
-            self.in_script=True; self.attrs=attrs; self.buffer=[]
-    def handle_data(self,data):
-        if self.in_script: self.buffer.append(data)
-    def handle_endtag(self,tag):
-        if tag.lower()=="script" and self.in_script:
+        attrs = dict(attrs)
+        for key in ("href", "src"):
+            if attrs.get(key):
+                self.references.append(attrs[key])
+        if tag.lower() == "script":
+            self.in_script = True
+            self.attrs = attrs
+            self.buffer = []
+
+    def handle_data(self, data):
+        if self.in_script:
+            self.buffer.append(data)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "script" and self.in_script:
             if not self.attrs.get("src"):
-                kind=(self.attrs.get("type") or "").lower()
-                if kind in {"","text/javascript","application/javascript","module"}:
-                    self.scripts.append(("".join(self.buffer),kind=="module"))
-            self.in_script=False; self.attrs={}; self.buffer=[]
+                kind = (self.attrs.get("type") or "").lower()
+                if kind in {"", "text/javascript", "application/javascript", "module"}:
+                    self.scripts.append(("".join(self.buffer), kind == "module"))
+            self.in_script = False
+            self.attrs = {}
+            self.buffer = []
+
+
+def check_javascript(node, source, filename, module, temp):
+    path = Path(temp) / (filename + (".mjs" if module else ".js"))
+    path.write_text(source, encoding="utf-8")
+    result = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
+    if result.returncode:
+        return f"{filename}:\n{result.stdout}{result.stderr}"
+    return None
+
 
 def main():
-    node=shutil.which("node")
+    node = shutil.which("node")
     if not node:
-        print("Node.js is required for frontend syntax checks.",file=sys.stderr); return 2
-    failures=[]; checked=0
+        print("Node.js is required for frontend syntax checks.", file=sys.stderr)
+        return 2
+
+    failures = []
+    checked = 0
     with tempfile.TemporaryDirectory(prefix="scanner-js-") as temp:
         for page in PAGES:
             if not page.is_file():
-                failures.append(f"Missing page: {page.relative_to(ROOT)}"); continue
-            parser=PageParser(); parser.feed(page.read_text(encoding="utf-8"))
-            for reference in parser.references:
-                parsed=urlsplit(reference)
-                if parsed.scheme or parsed.netloc or reference.startswith("#"): continue
-                path=unquote(parsed.path)
-                if not path or path in ROUTES: continue
-                candidate=(ROOT/path.lstrip("/")) if path.startswith("/") else page.parent/path
-                if not candidate.resolve().is_file(): failures.append(f"{page.name}: missing local reference {reference}")
-            for index,(source,module) in enumerate(parser.scripts,1):
-                if not source.strip(): continue
-                file=Path(temp)/f"{page.stem}-{index}{'.mjs' if module else '.js'}"
-                file.write_text(source,encoding="utf-8")
-                result=subprocess.run([node,"--check",str(file)],capture_output=True,text=True)
-                if result.returncode: failures.append(f"{page.name} script {index}:\\n{result.stdout}{result.stderr}")
-                else: checked+=1
-    if failures: print("\\n".join(failures),file=sys.stderr); return 1
-    print(f"Frontend checks passed: {checked} JavaScript blocks across {len(PAGES)} pages."); return 0
+                failures.append(f"Missing page: {page.relative_to(ROOT)}")
+                continue
 
-if __name__=="__main__": raise SystemExit(main())
+            parser = PageParser()
+            parser.feed(page.read_text(encoding="utf-8"))
+
+            for reference in parser.references:
+                parsed = urlsplit(reference)
+                if parsed.scheme or parsed.netloc or reference.startswith("#"):
+                    continue
+                path = unquote(parsed.path)
+                if not path or path in ROUTES:
+                    continue
+                candidate = (ROOT / path.lstrip("/")) if path.startswith("/") else page.parent / path
+                if not candidate.resolve().is_file():
+                    failures.append(f"{page.name}: missing local reference {reference}")
+
+            for index, (source, module) in enumerate(parser.scripts, 1):
+                if not source.strip():
+                    continue
+                error = check_javascript(node, source, f"{page.stem}-{index}", module, temp)
+                if error:
+                    failures.append(error)
+                else:
+                    checked += 1
+
+        for script in STATIC_JS:
+            if not script.is_file():
+                failures.append(f"Missing browser script: {script.relative_to(ROOT)}")
+                continue
+            error = check_javascript(
+                node,
+                script.read_text(encoding="utf-8"),
+                script.stem,
+                False,
+                temp,
+            )
+            if error:
+                failures.append(error)
+            else:
+                checked += 1
+
+    public_assets = [*PAGES, *STATIC_JS]
+    forbidden = (
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "SCANNER_WORKER_TOKEN",
+        "SCANNER_SCOPE_SIGNING_SECRET",
+        "sb_secret_",
+    )
+    for asset in public_assets:
+        if not asset.is_file():
+            continue
+        source = asset.read_text(encoding="utf-8")
+        for marker in forbidden:
+            if marker in source:
+                failures.append(f"{asset.name}: server-only credential marker {marker} is exposed")
+
+    if failures:
+        print("\n".join(failures), file=sys.stderr)
+        return 1
+
+    print(
+        f"Frontend checks passed: {checked} JavaScript blocks/files across "
+        f"{len(PAGES)} enterprise pages."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
