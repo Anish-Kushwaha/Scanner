@@ -29,8 +29,8 @@ Deno.serve(async (req: Request) => {
   const admin=createClient(url,s.default||Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"",{auth:{persistSession:false,autoRefreshToken:false}});
   const user=userData.user,body=await req.json();
   const orgId=String(body.organization_id||""),projectId=String(body.project_id||"");
-  const {data:profile}=await admin.from("user_profiles").select("account_status").eq("user_id",user.id).maybeSingle();
-  if(profile?.account_status!=="approved")throw fail("Your account is not approved.",403,"account_not_approved");
+  const {data:userProfile}=await admin.from("user_profiles").select("account_status").eq("user_id",user.id).maybeSingle();
+  if(userProfile?.account_status!=="approved")throw fail("Your account is not approved.",403,"account_not_approved");
   const {data:membership}=await admin.from("organization_memberships").select("role")
    .eq("organization_id",orgId).eq("user_id",user.id).eq("status","active").maybeSingle();
   const {data:org}=await admin.from("organizations").select("id").eq("id",orgId).eq("status","verified").maybeSingle();
@@ -43,13 +43,13 @@ Deno.serve(async (req: Request) => {
   const modules=Array.isArray(body.modules)?[...new Set(body.modules.map(String))]:[];
   const validModules=new Set(["web","network","tls","zap"]);
   if(!title||!assetIds.length||!modules.length||modules.some(m=>!validModules.has(m)))throw fail("Provide a title, verified targets and supported assessment modules.",400,"invalid_engagement");
-  const profile=String(body.profile||"passive");
-  if(!["passive","standard","advanced"].includes(profile))throw fail("Invalid scan profile.",400,"invalid_profile");
+  const scanProfile=String(body.profile||"passive");
+  if(!["passive","standard","advanced"].includes(scanProfile))throw fail("Invalid scan profile.",400,"invalid_profile");
   const {data:assets,error:assetsError}=await admin.from("assets").select("id,kind,canonical_target,verification_status,verification_method,verified_at,verified_by")
    .eq("organization_id",orgId).eq("project_id",projectId).in("id",assetIds).eq("verification_status","verified");
   if(assetsError||!assets||assets.length!==assetIds.length)throw fail("Every target must be a verified asset in the selected project.",403,"asset_not_verified");
   const maxHosts=Math.min(Math.max(Number(body.max_hosts||32),1),256);
-  const policy={profile,modules,max_hosts:maxHosts,max_concurrency:1,os_detect:Boolean(body.os_detect),udp:Boolean(body.udp)};
+  const policy={profile:scanProfile,modules,max_hosts:maxHosts,max_concurrency:1,os_detect:Boolean(body.os_detect),udp:Boolean(body.udp)};
   const {data:engagement,error:engagementError}=await admin.from("engagements").insert({
    organization_id:orgId,project_id:projectId,title,purpose,status:"pending_approval",
    requested_by:user.id,policy
