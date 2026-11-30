@@ -67,6 +67,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "authorize_job_status") {
+      if (claims.aal !== "aal2") throw fail("Multi-factor authentication is required to access assessment results.", 403, "mfa_required");
       const jobId = String(body.job_id || "");
       if (!/^[0-9a-f-]{36}$/i.test(jobId)) throw fail("Invalid assessment identifier.", 400, "invalid_job_id");
       const { data: job, error } = await admin.from("assessment_jobs")
