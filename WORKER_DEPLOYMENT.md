@@ -1,81 +1,93 @@
-# Scanner online worker deployment
+# Scanner enterprise worker operations
 
-The Vercel app is the dashboard/API gateway. Long-running Nmap/ZAP/Trivy tasks must run on a separate private worker. This folder contains the worker HTTP service and Docker image.
+## Active architecture
 
-## Required worker secrets and scope
+The enterprise scanner uses the Vercel Node gateway at `/api/worker` and a named, persistent Vercel Sandbox. A separate VPS or public worker URL is not required for the current integration.
 
-Set these environment variables on the worker host:
+The gateway uses `@vercel/sandbox` to create or resume the sandbox, synchronize its source to the exact Vercel deployment commit, start the worker process and proxy authenticated requests. The browser and Android app never receive worker credentials.
 
-- `SCANNER_WORKER_TOKEN`: random secret with at least 32 characters.
-- `SCANNER_ALLOWED_TARGETS`: exact hostnames/IPs and explicitly authorized CIDRs, comma separated.
-- `SCANNER_WORKER_HOST=0.0.0.0`
-- `SCANNER_WORKER_PORT=8787`
-- `SCANNER_JOB_DIR=/data/jobs` on a persistent volume.
+### Vercel environment
 
-Run behind HTTPS and firewall the worker so only the Vercel gateway can reach it. Never expose the token in browser JavaScript or an Android APK.
+Configure these variables as sensitive server-side project environment variables:
 
-## Vercel gateway variables for an external VPS
+- `SUPABASE_URL` — Supabase project URL.
+- `SUPABASE_PUBLISHABLE_KEY` — Supabase publishable key used by the gateway to invoke authenticated Edge Functions.
+- `SCANNER_WORKER_TOKEN` — random worker-to-gateway bearer secret, at least 32 characters.
+- `SCANNER_SCOPE_SIGNING_SECRET` — random HMAC secret, at least 48 characters; must match the Supabase Edge Function secret.
+- `SCANNER_SANDBOX_NAME` — optional; defaults to `scanner-worker`.
+- `SCANNER_ALLOWED_ORIGINS` — optional comma-separated exact additional browser origins.
 
-Only when using a separately hosted worker with the legacy Python gateway, set these on Vercel:
+Enable Vercel project OIDC token generation for the Sandbox SDK. Do not put any worker token, HMAC secret, Supabase secret/service-role key, or Vercel token in HTML, browser JavaScript, Android assets, or public environment variables.
 
-- `SCANNER_WORKER_URL`: HTTPS base URL of the private worker.
-- `SCANNER_WORKER_TOKEN`: the same secret as the worker.
+The old `SCANNER_WORKER_URL` setting belongs to an earlier external-worker design and is not read by the current `api/worker.js` gateway. `SCANNER_ALLOWED_TARGETS` is also not the current scope authority: approved assets, engagement policy and the signed scope grant are authoritative.
 
-The current Vercel Sandbox integration uses `api/worker.js` and the Sandbox SDK; it does not need `SCANNER_WORKER_URL`. It uses the Preview `SCANNER_WORKER_TOKEN` and `SCANNER_ALLOWED_TARGETS` variables, discovers the sandbox port dynamically, and keeps the bearer token server-side.
+### Supabase Edge Function secrets
 
-## Deploy with Docker
+The enterprise Edge Functions require the Supabase project URL and server-side Supabase credentials. Configure `SCANNER_SCOPE_SIGNING_SECRET` to the same value as the Vercel gateway. The optional `SCANNER_ALLOWED_ORIGINS` secret can add exact browser origins; the shared CORS helper already permits the production Scanner origin and the project's Vercel preview hostname pattern.
 
-```bash
-docker build -t scanner-worker .
-docker run -d --restart unless-stopped --name scanner-worker \
-  -p 127.0.0.1:8787:8787 \
-  -v scanner-jobs:/data/jobs \
-  -e SCANNER_WORKER_TOKEN="$SCANNER_WORKER_TOKEN" \
-  -e SCANNER_ALLOWED_TARGETS="app.example.com,192.0.2.0/28" \
-  -e SCANNER_WORKER_HOST=0.0.0.0 \
-  scanner-worker
-```
+Never expose the secret/service-role key to clients.
 
-Place a TLS reverse proxy in front of the worker and restrict inbound traffic. The worker has two concurrent jobs and persists JSON job records on its volume. It is a single-host queue, not a distributed enterprise queue.
+## Sandbox lifecycle
 
-## Online modules
+The current gateway requests the following Sandbox settings:
 
-- Web posture and same-origin crawl
-- Nmap TCP port/service detection (passive/standard/advanced port profiles)
-- Optional OS detection and top-20 UDP scan (root privileges required)
-- TLS and cookie/security-header checks
-- Optional ZAP baseline mode via Docker (the image must be installed and the Docker socket securely available; otherwise it reports unavailable)
-- ZIP source/configuration inspection and optional Trivy (install Trivy into the image to enable)
-- JSON report with CSV export in the browser
+| Setting | Value |
+|---|---|
+| Name | `scanner-worker` |
+| Runtime | Node 22 |
+| Region | `bom1` (Mumbai) |
+| Compute | 1 vCPU |
+| Worker port | 8080 |
+| Session timeout | 45 minutes |
+| Persistence | Enabled |
+| Snapshot retention | 7 days |
+| Retained snapshots | Latest 1 |
+| Network policy | `allow-all` |
 
-The API requires a bearer token between Vercel and the worker. The browser never receives it. The authorization checkbox is an attestation, not identity proof. A public commercial service still requires real user accounts, per-user permissions, stronger quotas, audit retention and incident monitoring.
+On creation, the gateway clones the repository, installs Nmap and prepares the job directory. On each deployment it synchronizes the Sandbox checkout to `VERCEL_GIT_COMMIT_SHA`, starts the worker through `scripts/bootstrap_worker.py`, then checks the worker's health, Nmap privileges, source SHA and scope-signing-secret fingerprint.
 
+A stopped Sandbox is resumed on demand. The worker process is restarted and interrupted queued/running jobs are marked failed rather than left stuck. The first request after a stop can take longer. Compute, snapshots and network usage may be billable; this is not an always-on SLA or a distributed queue.
 
-## Vercel Sandbox deployment
+## Authorization and scope
 
-The Scanner worker runs in a named, persistent Vercel Sandbox. The Vercel serverless gateway uses the `@vercel/sandbox` SDK to retrieve or resume that sandbox on demand, verify the worker process, and then proxy authenticated job requests. The browser and Android app never receive the worker bearer token.
+The browser submits an authenticated assessment request to `/api/worker`. Before starting a job, the gateway and Supabase Edge Function validate:
 
-- Sandbox name: `scanner-worker`
-- Region: `bom1` (Mumbai)
-- Compute: 1 vCPU / 2 GB RAM
-- Exposed worker port: `8080`
-- Filesystem: persistent snapshots enabled; one latest snapshot retained
-- Snapshot retention: 7 days
-- Session timeout: 45 minutes (Hobby-compatible)
-- Vercel project OIDC token generation is enabled for the server-side Sandbox SDK.
-- The bearer token is stored as a sensitive Vercel Preview environment variable and is not committed here.
+- A valid Supabase user session and MFA assurance level AAL2.
+- Approved account status and active membership in a verified organization.
+- The selected project and approved, in-date engagement.
+- A verified target asset and current written/independently verified authorization evidence.
+- The requested modules and profile against the target and engagement policy.
 
-The current worker scope is deliberately restricted to the exact Scanner preview hostname and `scanme.nmap.org` for safe Nmap validation. Add only targets for which the operator has written authorization. The gateway passes the configured `SCANNER_ALLOWED_TARGETS` allowlist into the worker every time it starts. For hostname targets, Nmap receives only the IP addresses resolved and validated by the allowlist check; it does not perform a second DNS lookup during scanning. The worker process is launched with sandbox-local elevated privileges so Nmap OS/UDP options can be attempted; network-level restrictions may still limit those probes.
+The Edge Function signs a short-lived HMAC scope grant. The worker verifies that grant before running a job. A browser checkbox is an additional attestation, not the authorization boundary.
 
-**Lifecycle and cost:** a session is not an always-on server. It stops at its configured timeout; the next dashboard API request resumes the named sandbox from its latest snapshot and starts the worker again. Running processes do not survive a stop/resume, so the gateway checks health and starts the worker in each new session. Interrupted queued/running jobs are marked failed on restart rather than remaining stuck, and the oldest completed/failed records are pruned when the 100-job history limit is reached. This provides on-demand availability without a permanently running VM, but the first request after a stop can take longer and compute/snapshot/network usage may be billable. It is not an always-on production SLA or a distributed job queue.
+**Network isolation limitation:** the Sandbox is currently configured with `networkPolicy: allow-all`. Target restrictions are enforced by the authenticated, database-backed engagement and signed-grant checks in the application. This is not equivalent to a network-layer egress allowlist; do not describe it as one.
 
+## API routes
 
-## Preview environment checklist
+| Route | Methods | Purpose |
+|---|---|---|
+| `/api/worker` | GET, POST, OPTIONS | Authenticated enterprise health, job submission and job status |
+| `/api/scan` | POST, OPTIONS | Legacy low-impact HTTP posture scanner; not the enterprise worker gateway |
+| `/health` | GET | Legacy Python API health check |
 
-For the `scanner-platform-v2` Preview branch, configure:
+A GET to the legacy `/api/scan` route is intentionally not a scan request and returns 405. Enterprise scans must use the authenticated `/api/worker` route.
 
-- `SCANNER_WORKER_TOKEN` as a sensitive variable (32+ random characters).
-- `SCANNER_ALLOWED_TARGETS` as a comma-separated exact-host allowlist.
-- Enable Vercel project OIDC token generation so the Node gateway can use the Sandbox SDK without a long-lived Vercel API token.
+## Current worker capabilities
 
-The `/api/worker` route is served by `api/worker.js` and requires the `@vercel/sandbox` dependency in the root `package.json`. Keep this route mapped to the Node function in `vercel.json`; the legacy Python API remains responsible for `/api/scan` and `/health`. Redeploy after changing Preview environment variables or Sandbox gateway code.
+- HTTP/TLS posture and bounded web checks.
+- Nmap TCP port and service detection within the approved target scope.
+- Optional OS detection and UDP checks when permitted by engagement policy and supported by Sandbox privileges.
+- Optional ZAP baseline and Trivy checks when those tools are available in the worker image.
+
+Unsupported or unavailable modules must be reported as unavailable; they must not be represented as completed checks.
+
+## Known limitations / next development phases
+
+- The Sandbox job files are bounded local worker history. Durable cross-device report history and database status synchronization are not complete.
+- The database currently records assessment metadata and a result reference; report JSON is not yet a durable database-backed artifact.
+- The worker is a single Sandbox, not a distributed queue.
+- Source ZIP upload is not yet fully wired through the authenticated gateway to the worker.
+- Custom port ranges, arbitrary Nmap timing and other browser-controlled scan overrides are not accepted; engagement policy controls the scan.
+- Team SSO, richer delegated RBAC, passive subdomain intelligence, specialist protocol enumeration, CVE-feed enrichment, cloud/Kubernetes API assessments, authenticated IDOR/BOLA and WebSocket/API fuzzing, scheduled monitoring, and PDF/SARIF/XML exports remain future integrations.
+
+The service remains restricted to systems covered by verified ownership or explicit written authorization. Do not enable exploit execution, credential attacks, persistence, evasion, destructive testing or denial-of-service testing.

@@ -1,14 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
 
-const cors = {
-  "Access-Control-Allow-Origin": "https://scanner-rose-rho.vercel.app",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Vary": "Origin"
-};
-const reply = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), {
-  status, headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" }
-});
 const fail = (message: string, status = 403, code = "asset_authorization_denied") =>
   Object.assign(new Error(message), { status, code });
 
@@ -64,7 +56,17 @@ function publicDnsAddresses(answer: any[]) {
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, {status:204,headers:cors});
+  const origin = req.headers.get("Origin") || "";
+  const methods = "POST, OPTIONS";
+  const reply = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), {
+    status, headers: { ...corsHeaders(origin, methods), "Content-Type": "application/json", "Cache-Control": "no-store" }
+  });
+  if (!isAllowedOrigin(origin)) {
+    return new Response(JSON.stringify({ error: "Origin is not allowed.", code: "origin_not_allowed" }), {
+      status: 403, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
+    });
+  }
+  if (req.method === "OPTIONS") return new Response(null, {status:204,headers: corsHeaders(origin, methods)});
   if (req.method !== "POST") return reply(405,{error:"Method not allowed."});
   try {
     const authHeader=req.headers.get("Authorization")||"";
@@ -80,6 +82,11 @@ Deno.serve(async (req: Request) => {
     const {data:userData,error:userErr}=await auth.auth.getUser(tokenMatch[1]);
     if(userErr||!userData.user) throw fail("Your session is invalid or expired.",401,"invalid_session");
     const user=userData.user;
+    const jwtPart=tokenMatch[1].split(".")[1];
+    if(!jwtPart)throw fail("Invalid access token.",401,"invalid_session");
+    const normalized=jwtPart.replace(/-/g,"+").replace(/_/g,"/");
+    const claims=JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length/4)*4,"=")));
+    if(claims.aal!=="aal2")throw fail("Multi-factor authentication is required to register or verify assets.",403,"mfa_required");
     const admin=createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}});
     const {data:profile}=await admin.from("user_profiles").select("account_status").eq("user_id",user.id).maybeSingle();
     if(profile?.account_status!=="approved") throw fail("Your account is not approved by ANISH ENTERPRISES.",403,"account_not_approved");

@@ -1,18 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-
-const cors = {
-  "Access-Control-Allow-Origin": "https://scanner-rose-rho.vercel.app",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Vary": "Origin"
-};
-
-function reply(status: number, body: Record<string, unknown>) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" }
-  });
-}
+import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
 
 function jwtClaims(token: string) {
   const part = token.split(".")[1];
@@ -26,7 +13,17 @@ function fail(message: string, status = 403, code = "enterprise_authorization_de
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  const origin = req.headers.get("Origin") || "";
+  const methods = "POST, OPTIONS";
+  const reply = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), {
+    status, headers: { ...corsHeaders(origin, methods), "Content-Type": "application/json", "Cache-Control": "no-store" }
+  });
+  if (!isAllowedOrigin(origin)) {
+    return new Response(JSON.stringify({ error: "Origin is not allowed.", code: "origin_not_allowed" }), {
+      status: 403, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
+    });
+  }
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin, methods) });
   if (req.method !== "POST") return reply(405, { error: "Method not allowed." });
 
   try {
@@ -52,10 +49,10 @@ Deno.serve(async (req: Request) => {
     const claims = jwtClaims(accessToken);
     const admin = createClient(supabaseUrl, secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
 
-    const { data: profile, error: profileError } = await admin
+    const { data: userProfile, error: profileError } = await admin
       .from("user_profiles").select("account_status").eq("user_id", user.id).maybeSingle();
     if (profileError) throw fail("Unable to verify account approval.", 503, "profile_lookup_failed");
-    if (!profile || profile.account_status !== "approved") throw fail("Your account has not been approved by ANISH ENTERPRISES.", 403, "account_not_approved");
+    if (!userProfile || userProfile.account_status !== "approved") throw fail("Your account has not been approved by ANISH ENTERPRISES.", 403, "account_not_approved");
 
     const body = await req.json().catch(() => ({}));
     const action = body.action || "authorize_scan";
@@ -70,6 +67,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "authorize_job_status") {
+      if (claims.aal !== "aal2") throw fail("Multi-factor authentication is required to access assessment results.", 403, "mfa_required");
       const jobId = String(body.job_id || "");
       if (!/^[0-9a-f-]{36}$/i.test(jobId)) throw fail("Invalid assessment identifier.", 400, "invalid_job_id");
       const { data: job, error } = await admin.from("assessment_jobs")

@@ -15,7 +15,7 @@
 <footer class="footer">All administrative actions are server-authorized and audit logged · ⚚Ⓐ⚚</footer>
 </main>
 <script src="/supabase-config.js"></script><script src="/auth.js"></script><script>
-const $=id=>document.getElementById(id);let data=null;
+const $=id=>document.getElementById(id);let data=null,currentUserId=null;
 function note(message,type="good"){const n=$("notice");n.textContent=message;n.className="notice "+type;n.hidden=false}
 function el(tag,cls,txt){const x=document.createElement(tag);if(cls)x.className=cls;if(txt!==undefined)x.textContent=String(txt);return x}
 async function admin(action,extra={}){return ScannerAuth.edge("enterprise-admin",{action,...extra})}
@@ -28,9 +28,14 @@ function render(){
  ["Organizations pending",(d.organizations||[]).filter(x=>x.status==="pending").length],
  ["Engagements pending",(d.engagements||[]).filter(x=>x.status==="pending_approval").length]
  ].map(([k,v])=>{const c=el("div","card stat",k);c.append(el("strong","",v));return c}));
- renderList("users",(d.users||[]).filter(x=>x.account_status==="pending"||x.account_status==="approved"),"No account requests.",u=>item(u.email||u.user_id,u.display_name+" · "+u.account_status,[
-  ...(u.account_status==="pending"?[{label:"Approve",primary:true,run:()=>act("approve_user",{user_id:u.user_id})},{label:"Reject",danger:true,run:()=>act("reject_user",{user_id:u.user_id})}]:[{label:"Suspend",danger:true,run:()=>act("suspend_user",{user_id:u.user_id})}])
- ]));
+ renderList("users",(d.users||[]).filter(x=>x.account_status==="pending"||x.account_status==="approved"),"No account requests.",u=>{
+  const isCurrentAdmin=u.user_id===currentUserId;
+  const meta=u.display_name+" · "+u.account_status+(isCurrentAdmin?" · Current Supreme Administrator":"");
+  const actions=u.account_status==="pending"
+   ?[{label:"Approve",primary:true,run:()=>act("approve_user",{user_id:u.user_id})},{label:"Reject",danger:true,run:()=>act("reject_user",{user_id:u.user_id})}]
+   :isCurrentAdmin?[]:[{label:"Suspend",danger:true,run:()=>act("suspend_user",{user_id:u.user_id})}];
+  return item(u.email||u.user_id,meta,actions);
+ });
  renderList("organizations",(d.organizations||[]).filter(x=>x.status!=="verified"),"No organization requests.",o=>item(o.legal_name,o.slug+" · "+o.status,[
   {label:"Verify organization",primary:true,run:()=>act("verify_organization",{organization_id:o.id})},
   {label:"Reject",danger:true,run:()=>act("reject_organization",{organization_id:o.id})}
@@ -47,7 +52,7 @@ function render(){
   {label:"Reject",danger:true,run:()=>act("reject_engagement",{engagement_id:e.id})}
  ]));
 }
-async function load(){try{const session=await ScannerAuth.getSession();if(!session){location.replace("/login.html");return}const claims=JSON.parse(atob(session.access_token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")));if(claims.aal!=="aal2"){location.replace("/login.html");return}const me=await ScannerAuth.user();if(!me){location.replace("/login.html");return}data=await admin("dashboard");render()}catch(e){note(e.message,"bad")}}
+async function load(){try{const session=await ScannerAuth.getSession();if(!session){location.replace("/login.html");return}const claims=JSON.parse(atob(session.access_token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")));if(claims.aal!=="aal2"){location.replace("/login.html");return}const me=await ScannerAuth.user();if(!me){location.replace("/login.html");return}currentUserId=me.id;data=await admin("dashboard");render()}catch(e){note(e.message,"bad")}}
 $("refresh").onclick=load;$("workspace").onclick=()=>location.href="/workspace.html";$("logout").onclick=async()=>{await ScannerAuth.signOut();location.replace("/login.html")};
 load();
 </script></body></html>

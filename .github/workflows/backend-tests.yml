@@ -2,10 +2,44 @@ name: Quality checks
 
 on:
   push:
-    branches: [main, rebuild-v1]
-    paths: ["api/**", "tests/**", "*.html", "vercel.json", "requirements.txt", ".github/workflows/backend-tests.yml"]
+    branches: [main, rebuild-v1, scanner-platform-v2, enterprise-phase-1-hardening]
+    paths:
+      - "api/**"
+      - "supabase/**"
+      - "tests/**"
+      - "docs/**"
+      - "*.md"
+      - "*.html"
+      - "*.js"
+      - "vercel.json"
+      - "requirements.txt"
+      - "worker-requirements.txt"
+      - "package.json"
+      - "deno.json"
+      - "scripts/**"
+      - "scanner_engine.py"
+      - "worker_server.py"
+      - "android/**"
+      - ".github/workflows/backend-tests.yml"
   pull_request:
-    paths: ["api/**", "tests/**", "*.html", "vercel.json", "requirements.txt", ".github/workflows/backend-tests.yml"]
+    paths:
+      - "api/**"
+      - "supabase/**"
+      - "tests/**"
+      - "docs/**"
+      - "*.md"
+      - "*.html"
+      - "*.js"
+      - "vercel.json"
+      - "requirements.txt"
+      - "worker-requirements.txt"
+      - "package.json"
+      - "deno.json"
+      - "scripts/**"
+      - "scanner_engine.py"
+      - "worker_server.py"
+      - "android/**"
+      - ".github/workflows/backend-tests.yml"
 
 permissions:
   contents: read
@@ -22,8 +56,25 @@ jobs:
         with:
           node-version: "22"
       - name: Compile Python
-        run: python -m py_compile api/index.py tests/test_scanner.py tests/check_frontend.py
+        run: python -m py_compile api/index.py scanner_engine.py worker_server.py scripts/bootstrap_worker.py tests/test_scanner.py tests/test_engine.py tests/test_worker_server.py tests/check_frontend.py
+      - name: Check server JavaScript syntax
+        run: |
+          node --check api/worker.js
+          node --check api/lib/enterprise-auth.js
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check Supabase Edge Functions
+        run: |
+          deno check --no-lock supabase/functions/_shared/cors.ts
+          deno check --no-lock supabase/functions/enterprise-admin/index.ts
+          deno check --no-lock supabase/functions/authorize-assessment/index.ts
+          deno check --no-lock supabase/functions/workspace-data/index.ts
+          deno check --no-lock supabase/functions/engagement-management/index.ts
+          deno check --no-lock supabase/functions/asset-verification/index.ts
       - name: Backend regression tests
         run: python -m unittest discover -s tests -v
-      - name: Frontend syntax and local references
+      - name: Browser authentication regression tests
+        run: node --test tests/*.test.mjs
+      - name: Frontend syntax, local references and credential boundaries
         run: python tests/check_frontend.py

@@ -1,8 +1,17 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-const cors={"Access-Control-Allow-Origin":"https://scanner-rose-rho.vercel.app","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Vary":"Origin"};
-const reply=(status:number,body:Record<string,unknown>)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
-Deno.serve(async(req:Request)=>{
- if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
+import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
+Deno.serve(async (req: Request) => {
+  const origin = req.headers.get("Origin") || "";
+  const methods = "GET, POST, OPTIONS";
+  const reply = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), {
+    status, headers: { ...corsHeaders(origin, methods), "Content-Type": "application/json", "Cache-Control": "no-store" }
+  });
+  if (!isAllowedOrigin(origin)) {
+    return new Response(JSON.stringify({ error: "Origin is not allowed.", code: "origin_not_allowed" }), {
+      status: 403, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
+    });
+  }
+ if(req.method==="OPTIONS")return new Response(null,{status:204,headers: corsHeaders(origin, methods)});
  if(req.method!=="GET"&&req.method!=="POST")return reply(405,{error:"Method not allowed."});
  try{
   const match=(req.headers.get("Authorization")||"").match(/^Bearer\s+(.+)$/i);
