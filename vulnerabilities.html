@@ -104,20 +104,60 @@
 <script src="/supabase-config.js"></script><script src="/auth.js"></script>
 <script>
 document.documentElement.style.visibility="hidden";
+window.scannerAssessmentContext=null;
 (async()=>{
  try{
   const session=await ScannerAuth.getSession();
   if(!session){location.replace("/login.html");return}
   const user=await ScannerAuth.user();
   if(!user){location.replace("/login.html");return}
-  const claims=JSON.parse(atob(session.access_token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")));
+  const tokenPart=session.access_token.split(".")[1];
+  const tokenBase64=tokenPart.replace(/-/g,"+").replace(/_/g,"/");
+  const claims=JSON.parse(atob(tokenBase64.padEnd(Math.ceil(tokenBase64.length/4)*4,"=")));
   if(claims.aal!=="aal2"){location.replace("/login.html");return}
-  await ScannerAuth.edge("workspace-data",{});
   const params=new URLSearchParams(location.search);
-  if(!["organization_id","project_id","engagement_id","target_id"].every(k=>/^[0-9a-f-]{36}$/i.test(params.get(k)||""))){
+  const context={
+   organization_id:params.get("organization_id")||"",
+   project_id:params.get("project_id")||"",
+   engagement_id:params.get("engagement_id")||"",
+   target_id:params.get("target_id")||""
+  };
+  if(!Object.values(context).every(v=>/^[0-9a-f-]{36}$/i.test(v))){
    location.replace("/workspace.html");return
   }
+  const workspace=await ScannerAuth.edge("workspace-data",{});
+  const organization=(workspace.organizations||[]).find(x=>x.id===context.organization_id&&x.status==="verified");
+  const project=organization?.projects?.find(x=>x.id===context.project_id);
+  const engagement=project?.engagements?.find(x=>x.id===context.engagement_id&&["approved","active"].includes(x.status));
+  const target=engagement?.targets?.find(x=>x.id===context.target_id);
+  const asset=project?.assets?.find(x=>x.id===target?.asset_id&&x.verification_status==="verified");
+  if(!organization||!project||!engagement||!target||!asset){
+   location.replace("/workspace.html");return
+  }
+  window.scannerAssessmentContext={...context,target:asset.canonical_target};
+  const targetInput=document.getElementById("target");
+  if(targetInput){targetInput.value=asset.canonical_target;targetInput.readOnly=true}
+  const policyModules=new Set(engagement.policy?.modules||[]);
+  const allowedModules=new Set((target.allowed_modules||[]).filter(x=>policyModules.has(x)));
+  const requestedModule=params.get("module");
+  document.querySelectorAll('input[name="module"]').forEach(input=>{
+   const allowed=allowedModules.has(input.value);
+   input.disabled=!allowed;
+   input.checked=allowed&&(requestedModule?input.value===requestedModule:input.checked);
+  });
+  const profileSelect=document.getElementById("profile");
+  if(profileSelect){profileSelect.value=engagement.policy?.profile||"passive";profileSelect.disabled=true}
+  const osOption=document.getElementById("osDetect");
+  const udpOption=document.getElementById("udpScan");
+  if(osOption)osOption.disabled=!Boolean(engagement.policy?.os_detect);
+  if(udpOption)udpOption.disabled=!Boolean(engagement.policy?.udp);
+  const nmapLink=document.querySelector('.nav a[href="nmap.html"]');
+  if(nmapLink)nmapLink.href="/nmap.html"+location.search;
   document.documentElement.style.visibility="visible";
+  if(requestedModule&&!allowedModules.has(requestedModule)){
+   const alertBox=document.getElementById("alert");
+   if(alertBox){alertBox.textContent="This engagement does not authorize the requested assessment module.";alertBox.style.display="block"}
+  }
  }catch(_){location.replace("/login.html")}
 })();
 </script>
@@ -142,7 +182,7 @@ $("quickLaunch").onclick=()=>{if($("quickTarget").value.trim())$("target").value
 function featureCard(m){const el=document.createElement("article");el.className="card feature";const glyph=document.createElement("div");glyph.className="glyph";glyph.textContent=m.glyph;const title=document.createElement("strong");title.textContent=m.name;const p=document.createElement("p");p.textContent=m.desc;const s=document.createElement("span");s.className="state "+(m.state==="ready"?"ready":"planned");s.textContent=m.state==="ready"?"ENGINE IN WORKER PACKAGE":"INTEGRATION REQUIRED";el.append(glyph,title,p,s);return el}
 function renderFeatures(){const active=MODULES.filter(m=>["web","network","tls"].includes(m.id));$("overviewFeatures").replaceChildren(...active.map(featureCard));$("allFeatures").replaceChildren(...MODULES.map(featureCard))}
 renderFeatures();
-async function checkWorker(){ $("workerLabel").textContent="Checking worker";$("metricWorker").textContent="Checking";try{const r=await ScannerAuth.authenticatedFetch("/api/worker",{method:"GET"});const data=await r.json();workerReady=r.ok&&data.status==="healthy";$("workerPill").classList.toggle("offline",!workerReady);$("workerLabel").textContent=workerReady?"Worker connected":"Worker offline";$("metricWorker").textContent=workerReady?"Online":"Offline";const box=$("workerState");box.classList.toggle("ready",workerReady);box.innerHTML="";const strong=document.createElement("strong");strong.textContent=workerReady?"Private worker connected":"Private worker not connected";const text=document.createTextNode(workerReady?"The authenticated job gateway is responding. Tool availability is reported per assessment.":"Configure SCANNER_WORKER_URL and SCANNER_WORKER_TOKEN in Vercel, and deploy the private worker. The passive HTTP endpoint remains separate.");box.append(strong,text)}catch(e){workerReady=false;$("workerPill").classList.add("offline");$("workerLabel").textContent="Worker unavailable";$("metricWorker").textContent="Offline";$("workerState").classList.remove("ready");$("workerState").textContent="Could not reach /api/worker. The private worker is not connected."}}
+async function checkWorker(){ $("workerLabel").textContent="Checking worker";$("metricWorker").textContent="Checking";try{const r=await ScannerAuth.authenticatedFetch("/api/worker",{method:"GET"});const data=await r.json();workerReady=r.ok&&data.status==="healthy";$("workerPill").classList.toggle("offline",!workerReady);$("workerLabel").textContent=workerReady?"Worker connected":"Worker offline";$("metricWorker").textContent=workerReady?"Online":"Offline";const box=$("workerState");box.classList.toggle("ready",workerReady);box.innerHTML="";const strong=document.createElement("strong");strong.textContent=workerReady?"Private worker connected":"Private worker not connected";const text=document.createTextNode(workerReady?"The authenticated job gateway is responding. Tool availability is reported per assessment.":"The authenticated worker gateway is not ready. Check the Vercel Sandbox deployment and server-side worker configuration; never place worker credentials in browser code.");box.append(strong,text)}catch(e){workerReady=false;$("workerPill").classList.add("offline");$("workerLabel").textContent="Worker unavailable";$("metricWorker").textContent="Offline";$("workerState").classList.remove("ready");$("workerState").textContent="Could not reach /api/worker. The private worker is not connected."}}
 $("refreshStatus").onclick=checkWorker;$("refreshModules").onclick=checkWorker;
 $("modules")?.addEventListener("change",()=>{});
 $("clearForm").onclick=()=>{$("target").value="";$("authorization").checked=false;$("osDetect").checked=false;$("udpScan").checked=false;document.querySelectorAll('input[name="module"]').forEach((x,i)=>x.checked=i<3);$("alert").style.display="none"};
@@ -153,7 +193,7 @@ async function runAssessment(){
  if(modules.some(x=>["web","network","tls","zap"].includes(x))&&!target){$("alert").textContent="Enter an authorized target for the selected modules.";$("alert").style.display="block";return}
  if(!$("authorization").checked){$("alert").textContent="Confirm that you have written authorization before starting.";$("alert").style.display="block";return}
  if(!workerReady){await checkWorker();if(!workerReady){$("alert").textContent="The advanced worker is not connected. Deploy the private worker and configure the Vercel gateway before launching these modules.";$("alert").style.display="block";return}}
- const payload={target,modules,profile:$("profile").value,authorization_confirmed:true,os_detect:$("osDetect").checked,udp:$("udpScan").checked};
+ const context=window.scannerAssessmentContext;if(!context){$("alert").textContent="Select an approved engagement and verified target from your workspace."; $("alert").style.display="block";return}const payload={...context,target,modules,profile:$("profile").value,authorization_confirmed:true,os_detect:$("osDetect").checked,udp:$("udpScan").checked};
  $("runScan").disabled=true;$("jobbar").style.display="block";$("jobTitle").textContent="Submitting assessment";$("jobMessage").textContent="Sending job to private worker…";
  try{const r=await ScannerAuth.authenticatedFetch("/api/worker",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not submit job.");activeJob=d.job_id;if(!activeJob)throw new Error("Worker did not return a job identifier.");$("jobTitle").textContent="Assessment queued";$("jobMessage").textContent="Job "+activeJob;showTab("launch");await pollJob(activeJob)}
  catch(e){$("alert").textContent=e.message;$("alert").style.display="block";$("jobbar").style.display="none"}
