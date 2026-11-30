@@ -127,8 +127,19 @@ def main():
     for key in ("organization_id", "project_id", "engagement_id", "target_id"):
         if key not in dashboard_source:
             failures.append(f"vulnerabilities.html: missing enterprise authorization context field {key}")
+    if "window.scannerAssessmentContext={...context,target:asset.canonical_target}" not in dashboard_source:
+        failures.append("vulnerabilities.html: verified target context is not retained for the assessment")
+    if "const payload={...context,target,modules,profile:" not in dashboard_source:
+        failures.append("vulnerabilities.html: scan submission does not include the enterprise authorization context")
     if "SCANNER_WORKER_URL" in dashboard_source or "SCANNER_WORKER_TOKEN" in dashboard_source:
         failures.append("vulnerabilities.html: obsolete worker configuration must not be exposed in browser copy")
+
+    admin_ui = (ROOT / "admin.html").read_text(encoding="utf-8")
+    admin_api = (ROOT / "supabase/functions/enterprise-admin/index.ts").read_text(encoding="utf-8")
+    if "u.user_id===currentUserId" not in admin_ui:
+        failures.append("admin.html: current Supreme Administrator must not receive a self-suspension action")
+    if "self_account_change_blocked" not in admin_api:
+        failures.append("enterprise-admin: self-suspension must be rejected server-side")
 
     public_assets = [*PAGES, *STATIC_JS]
     forbidden = (
