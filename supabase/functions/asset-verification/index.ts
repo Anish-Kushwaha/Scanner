@@ -82,6 +82,11 @@ Deno.serve(async (req: Request) => {
     const {data:userData,error:userErr}=await auth.auth.getUser(tokenMatch[1]);
     if(userErr||!userData.user) throw fail("Your session is invalid or expired.",401,"invalid_session");
     const user=userData.user;
+    const jwtPart=tokenMatch[1].split(".")[1];
+    if(!jwtPart)throw fail("Invalid access token.",401,"invalid_session");
+    const normalized=jwtPart.replace(/-/g,"+").replace(/_/g,"/");
+    const claims=JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length/4)*4,"=")));
+    if(claims.aal!=="aal2")throw fail("Multi-factor authentication is required to register or verify assets.",403,"mfa_required");
     const admin=createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}});
     const {data:profile}=await admin.from("user_profiles").select("account_status").eq("user_id",user.id).maybeSingle();
     if(profile?.account_status!=="approved") throw fail("Your account is not approved by ANISH ENTERPRISES.",403,"account_not_approved");
