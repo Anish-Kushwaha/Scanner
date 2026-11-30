@@ -49,10 +49,10 @@ Deno.serve(async (req: Request) => {
     const claims = jwtClaims(accessToken);
     const admin = createClient(supabaseUrl, secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
 
-    const { data: profile, error: profileError } = await admin
+    const { data: userProfile, error: profileError } = await admin
       .from("user_profiles").select("account_status").eq("user_id", user.id).maybeSingle();
     if (profileError) throw fail("Unable to verify account approval.", 503, "profile_lookup_failed");
-    if (!profile || profile.account_status !== "approved") throw fail("Your account has not been approved by ANISH ENTERPRISES.", 403, "account_not_approved");
+    if (!userProfile || userProfile.account_status !== "approved") throw fail("Your account has not been approved by ANISH ENTERPRISES.", 403, "account_not_approved");
 
     const body = await req.json().catch(() => ({}));
     const action = body.action || "authorize_scan";
