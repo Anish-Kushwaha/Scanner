@@ -33,7 +33,7 @@ export function isAllowedOrigin(origin: string): boolean {
 export function corsHeaders(origin: string, methods = "GET, POST, OPTIONS") {
   return {
     ...(origin ? { "Access-Control-Allow-Origin": origin } : {}),
-    "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
     "Access-Control-Allow-Methods": methods,
     "Access-Control-Max-Age": "600",
     "Vary": "Origin",
